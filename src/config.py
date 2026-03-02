@@ -3,6 +3,7 @@ PDF to TXT 변환 설정 파일
 대용량 스캔 PDF를 고품질 텍스트로 변환하기 위한 설정
 """
 import os
+import psutil
 
 # ==================== 경로 설정 ====================
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -19,9 +20,43 @@ TESSERACT_CMD = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
 # 권장: 300 (일반)
 PDF_DPI = 300
 
-# 한 번에 처리할 페이지 수 (메모리 관리)
-# 시스템 메모리에 따라 조절 (8GB: 10, 16GB: 20, 32GB: 50)
-BATCH_SIZE = 20
+# 한 번에 처리할 페이지 수 (시스템 메모리에서 자동 결정)
+# 300 DPI 기준 A4 1페이지 ≈ 약 100MB 메모리
+# 사용 가능한 메모리의 약 50%를 OCR 배치에 할당
+def _auto_batch_size():
+    """시스템 가용 메모리를 기반으로 최적 배치 크기 자동 결정"""
+    try:
+        mem = psutil.virtual_memory()
+        available_gb = mem.available / (1024 ** 3)  # 사용 가능한 메모리 (GB)
+        total_gb = mem.total / (1024 ** 3)          # 전체 메모리 (GB)
+
+        # 가용 메모리의 50%를 OCR에 할당, 페이지당 ~100MB 기준
+        usable_gb = available_gb * 0.5
+        calculated = max(5, int(usable_gb * 1024 / 100))  # 최소 5페이지
+
+        # 전체 메모리 기준 상한 설정 (과도한 배치 방지)
+        if total_gb <= 8:
+            cap = 10
+        elif total_gb <= 16:
+            cap = 20
+        elif total_gb <= 32:
+            cap = 40
+        else:
+            cap = 60
+
+        return min(calculated, cap)
+    except Exception:
+        return 10  # psutil 실패 시 안전한 기본값
+
+BATCH_SIZE = _auto_batch_size()
+
+# 시스템 메모리 정보 (로그 표시용)
+try:
+    SYSTEM_MEMORY_GB = round(psutil.virtual_memory().total / (1024 ** 3), 1)
+    AVAILABLE_MEMORY_GB = round(psutil.virtual_memory().available / (1024 ** 3), 1)
+except Exception:
+    SYSTEM_MEMORY_GB = 0
+    AVAILABLE_MEMORY_GB = 0
 
 # ==================== 이미지 전처리 설정 ====================
 # 전처리 사용 여부 (False: 원본 이미지로 OCR, 한글 인식률 향상)

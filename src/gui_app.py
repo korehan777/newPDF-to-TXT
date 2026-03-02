@@ -6,8 +6,10 @@ PDF to TXT 변환기 GUI (배포 버전)
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, scrolledtext
 import threading
+import time
 import os
 import sys
+import traceback
 from pathlib import Path
 from datetime import datetime
 
@@ -22,6 +24,7 @@ else:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from settings import get_settings
+import config
 
 
 class PDFConverterGUI:
@@ -44,7 +47,8 @@ class PDFConverterGUI:
         # UI 구성
         self.setup_ui()
         
-        # 경로 유효성 검사
+        # 저장된 경로 유효성 확인 및 상태 표시
+        self._validate_saved_paths()
         self.check_paths()
     
     def setup_ui(self):
@@ -186,6 +190,7 @@ class PDFConverterGUI:
         )
         if path:
             self.tesseract_path.set(path)
+            self.settings.set('tesseract_path', path)  # 자동 저장
             self.check_paths()
     
     def select_poppler(self):
@@ -196,6 +201,7 @@ class PDFConverterGUI:
         )
         if path:
             self.poppler_path.set(path)
+            self.settings.set('poppler_path', path)  # 자동 저장
             self.check_paths()
     
     def save_settings(self):
@@ -203,7 +209,7 @@ class PDFConverterGUI:
         self.settings.set('tesseract_path', self.tesseract_path.get())
         self.settings.set('poppler_path', self.poppler_path.get())
         self.settings.set('output_dir', self.output_dir.get())
-        messagebox.showinfo("저장 완료", "설정이 저장되었습니다.")
+        messagebox.showinfo("저장 완료", "설정이 저장되었습니다.\n다음 실행 시에도 이 설정이 유지됩니다.")
     
     def reset_paths(self):
         """경로 초기화"""
@@ -229,22 +235,46 @@ class PDFConverterGUI:
             msg += f"• Poppler: {'✅ 정상' if poppler_ok else '❌ pdftoppm.exe를 찾을 수 없음'}"
             messagebox.showwarning("경로 확인", msg)
     
+    def _validate_saved_paths(self):
+        """프로그램 시작 시 저장된 경로가 여전히 유효한지 확인"""
+        warnings = []
+        
+        tesseract_path = self.tesseract_path.get()
+        if tesseract_path and not os.path.exists(tesseract_path):
+            warnings.append(f"Tesseract 경로를 찾을 수 없습니다:\n  {tesseract_path}")
+        
+        poppler_path = self.poppler_path.get()
+        if poppler_path:
+            pdftoppm_path = os.path.join(poppler_path, 'pdftoppm.exe')
+            if not os.path.exists(pdftoppm_path):
+                warnings.append(f"Poppler 경로를 찾을 수 없습니다:\n  {poppler_path}")
+        
+        if warnings:
+            msg = "\u26a0 저장된 경로 중 유효하지 않은 항목이 있습니다:\n\n"
+            msg += "\n\n".join(warnings)
+            msg += "\n\n설정 탭에서 경로를 다시 지정해 주세요."
+            self.root.after(500, lambda: messagebox.showwarning("경로 확인 필요", msg))
+    
     def check_paths(self):
         """경로 유효성 검사 및 상태 업데이트"""
         # Tesseract 확인
         tesseract_path = self.tesseract_path.get()
-        if os.path.exists(tesseract_path):
-            self.tesseract_status.configure(text="Tesseract: ✅ 정상", foreground='green')
+        if tesseract_path and os.path.exists(tesseract_path):
+            self.tesseract_status.configure(text=f"Tesseract: ✅ 정상 ({tesseract_path})", foreground='green')
+        elif tesseract_path:
+            self.tesseract_status.configure(text=f"Tesseract: ❌ 파일을 찾을 수 없음 ({tesseract_path})", foreground='red')
         else:
-            self.tesseract_status.configure(text="Tesseract: ❌ 파일을 찾을 수 없음", foreground='red')
+            self.tesseract_status.configure(text="Tesseract: ⚠ 경로가 설정되지 않음", foreground='orange')
         
         # Poppler 확인
         poppler_path = self.poppler_path.get()
-        pdftoppm_path = os.path.join(poppler_path, 'pdftoppm.exe')
-        if os.path.exists(pdftoppm_path):
-            self.poppler_status.configure(text="Poppler: ✅ 정상", foreground='green')
+        pdftoppm_path = os.path.join(poppler_path, 'pdftoppm.exe') if poppler_path else ''
+        if poppler_path and os.path.exists(pdftoppm_path):
+            self.poppler_status.configure(text=f"Poppler: ✅ 정상 ({poppler_path})", foreground='green')
+        elif poppler_path:
+            self.poppler_status.configure(text=f"Poppler: ❌ pdftoppm.exe를 찾을 수 없음 ({poppler_path})", foreground='red')
         else:
-            self.poppler_status.configure(text="Poppler: ❌ pdftoppm.exe를 찾을 수 없음", foreground='red')
+            self.poppler_status.configure(text="Poppler: ⚠ 경로가 설정되지 않음", foreground='orange')
     
     def select_files(self):
         """PDF 파일 선택"""
@@ -363,6 +393,7 @@ class PDFConverterGUI:
         """파일 변환 (별도 스레드에서 실행)"""
         try:
             # 동적으로 경로 설정
+            self.root.after(0, lambda: self.log("모듈 로딩 중..."))
             import pytesseract
             pytesseract.pytesseract.tesseract_cmd = self.tesseract_path.get()
             
@@ -373,6 +404,7 @@ class PDFConverterGUI:
             
             from pdf_layout_extractor import LayoutPreservingExtractor
             extractor = LayoutPreservingExtractor()
+            self.root.after(0, lambda: self.log("모듈 로딩 완료"))
             
             self.total_files = len(self.input_files)
             
@@ -382,6 +414,7 @@ class PDFConverterGUI:
                 
                 self.root.after(0, lambda m=f"변환 중: {file_name} ({idx+1}/{self.total_files})": self.update_status(m))
                 self.root.after(0, lambda m=f"▶ 시작: {file_name}": self.log(m))
+                time.sleep(0.05)  # GUI 업데이트 대기
                 
                 try:
                     output_path = os.path.join(
@@ -394,7 +427,9 @@ class PDFConverterGUI:
                     self.root.after(0, lambda m=f"  ✅ 완료: {os.path.basename(output_path)}": self.log(m))
                     
                 except Exception as e:
+                    error_detail = traceback.format_exc()
                     self.root.after(0, lambda m=f"  ❌ 오류: {str(e)}": self.log(m))
+                    self.root.after(0, lambda d=error_detail: self.log(f"  상세: {d}"))
             
             self.root.after(0, lambda: self.update_progress(100))
             self.root.after(0, lambda: self.update_status(f"완료! {self.total_files}개 파일 변환됨"))
@@ -402,6 +437,8 @@ class PDFConverterGUI:
             self.root.after(0, lambda: messagebox.showinfo("완료", f"{self.total_files}개 파일 변환이 완료되었습니다."))
             
         except Exception as e:
+            error_detail = traceback.format_exc()
+            self.root.after(0, lambda d=error_detail: self.log(f"치명적 오류:\n{d}"))
             self.root.after(0, lambda: messagebox.showerror("오류", f"변환 중 오류 발생:\n{str(e)}"))
         
         finally:
@@ -440,82 +477,139 @@ class PDFConverterGUI:
         all_pages = []
         
         for page_num in range(total_pages):
-            page = doc[page_num]
-            page_width = page.rect.width
-            words = page.get_text("words")
+            try:
+                page = doc[page_num]
+                page_width = page.rect.width
+                words = page.get_text("words")
+                
+                if not words:
+                    all_pages.append(f"\n{'='*80}\n{page_num + 1}페이지\n{'='*80}\n")
+                    self.update_page_progress(page_num + 1, total_pages)
+                    time.sleep(0.01)  # GUI 스레드에 제어권 양보
+                    continue
+                
+                column_gap = extractor._detect_column_gap_pymupdf(words, page_width)
+                
+                if column_gap:
+                    left_text = extractor._extract_column_text_pymupdf(words, page_width, 0, column_gap[0])
+                    right_text = extractor._extract_column_text_pymupdf(words, page_width, column_gap[1], page_width)
+                    page_lines = [f"\n{'='*80}", f"{page_num + 1}페이지", f"{'='*80}\n", left_text, "", right_text]
+                    all_pages.append('\n'.join(page_lines))
+                    col_info = "2단"
+                else:
+                    page_text = extractor._extract_single_column_pymupdf(words, page_width)
+                    page_lines = [f"\n{'='*80}", f"{page_num + 1}페이지", f"{'='*80}\n", page_text]
+                    all_pages.append('\n'.join(page_lines))
+                    col_info = "1단"
+                
+                self.root.after(0, lambda p=page_num+1, t=total_pages, c=col_info: 
+                               self.log(f"    페이지 {p}/{t} ({c})"))
+                self.update_page_progress(page_num + 1, total_pages)
+            except Exception as e:
+                self.root.after(0, lambda p=page_num+1, err=str(e): 
+                               self.log(f"    ⚠ 페이지 {p} 오류: {err}"))
             
-            if not words:
-                all_pages.append(f"\n{'='*80}\n{page_num + 1}페이지\n{'='*80}\n")
-                continue
-            
-            column_gap = extractor._detect_column_gap_pymupdf(words, page_width)
-            
-            if column_gap:
-                left_text = extractor._extract_column_text_pymupdf(words, page_width, 0, column_gap[0])
-                right_text = extractor._extract_column_text_pymupdf(words, page_width, column_gap[1], page_width)
-                page_lines = [f"\n{'='*80}", f"{page_num + 1}페이지", f"{'='*80}\n", left_text, "", right_text]
-                all_pages.append('\n'.join(page_lines))
-                col_info = "2단"
-            else:
-                page_text = extractor._extract_single_column_pymupdf(words, page_width)
-                page_lines = [f"\n{'='*80}", f"{page_num + 1}페이지", f"{'='*80}\n", page_text]
-                all_pages.append('\n'.join(page_lines))
-                col_info = "1단"
-            
-            self.root.after(0, lambda p=page_num+1, t=total_pages, c=col_info: 
-                           self.log(f"    페이지 {p}/{t} ({c})"))
-            self.update_page_progress(page_num + 1, total_pages)
+            time.sleep(0.01)  # GUI 스레드에 제어권 양보
         
         doc.close()
         return all_pages
     
     def _extract_with_progress_ocr(self, extractor, pdf_path):
-        """OCR 추출"""
+        """OCR 추출 (배치 단위 변환으로 속도와 메모리 균형)"""
         from pdf2image import convert_from_path
         import pytesseract
+        import fitz
         
-        self.root.after(0, lambda: self.log("    PDF → 이미지 변환 중..."))
-        images = convert_from_path(str(pdf_path), dpi=300)
-        total_pages = len(images)
+        # 총 페이지 수 확인
+        doc = fitz.open(pdf_path)
+        total_pages = len(doc)
+        doc.close()
+        
+        # 시스템 메모리 기반 자동 배치 크기 결정
+        batch_size = config.BATCH_SIZE
+        mem_total = config.SYSTEM_MEMORY_GB
+        mem_avail = config.AVAILABLE_MEMORY_GB
+        total_batches = (total_pages + batch_size - 1) // batch_size
+        
+        self.root.after(0, lambda mt=mem_total, ma=mem_avail, b=batch_size:
+                       self.log(f"    💾 시스템 메모리: {mt}GB (가용 {ma}GB) → 배치 크기: {b}페이지"))
+        self.root.after(0, lambda t=total_pages, b=batch_size, tb=total_batches: 
+                       self.log(f"    총 {t}페이지, {b}페이지씩 {tb}배치 OCR 처리 시작..."))
         
         all_pages = []
         
-        for page_num, image in enumerate(images):
-            img_width, img_height = image.size
+        for batch_idx in range(total_batches):
+            batch_start = batch_idx * batch_size  # 0-based index
+            batch_end = min(batch_start + batch_size, total_pages)  # 0-based exclusive
             
-            ocr_data = pytesseract.image_to_data(
-                image, lang='kor',
-                config='--oem 3 --psm 3',
-                output_type=pytesseract.Output.DICT
-            )
+            self.root.after(0, lambda bs=batch_start+1, be=batch_end, bi=batch_idx+1, tb=total_batches: 
+                           self.log(f"    📦 배치 {bi}/{tb} (페이지 {bs}~{be}) 이미지 변환 중..."))
+            time.sleep(0.02)  # GUI 업데이트 대기
             
-            column_gap = extractor._detect_column_gap(ocr_data, img_width)
+            try:
+                # 배치 단위로 PDF → 이미지 변환 (first_page, last_page는 1-based)
+                images = convert_from_path(
+                    str(pdf_path), dpi=300,
+                    first_page=batch_start + 1, last_page=batch_end
+                )
+            except Exception as e:
+                self.root.after(0, lambda bi=batch_idx+1, err=str(e): 
+                               self.log(f"    ⚠ 배치 {bi} 이미지 변환 오류: {err}"))
+                # 이 배치의 페이지들을 빈 페이지로 처리
+                for page_num in range(batch_start, batch_end):
+                    all_pages.append(f"\n{'='*80}\n{page_num + 1}페이지\n{'='*80}\n(이미지 변환 실패)")
+                continue
             
-            if column_gap:
-                mid_point = (column_gap[0] + column_gap[1]) // 2
-                left_img = image.crop((0, 0, mid_point, img_height))
-                right_img = image.crop((mid_point, 0, img_width, img_height))
+            # 배치 내 각 이미지에 대해 OCR 수행
+            for i, image in enumerate(images):
+                page_num = batch_start + i  # 0-based absolute page number
                 
-                left_text = pytesseract.image_to_string(left_img, lang='kor', config='--oem 3 --psm 6')
-                right_text = pytesseract.image_to_string(right_img, lang='kor', config='--oem 3 --psm 6')
+                try:
+                    img_width, img_height = image.size
+                    
+                    ocr_data = pytesseract.image_to_data(
+                        image, lang='kor',
+                        config='--oem 3 --psm 3',
+                        output_type=pytesseract.Output.DICT
+                    )
+                    
+                    column_gap = extractor._detect_column_gap(ocr_data, img_width)
+                    
+                    if column_gap:
+                        mid_point = (column_gap[0] + column_gap[1]) // 2
+                        left_img = image.crop((0, 0, mid_point, img_height))
+                        right_img = image.crop((mid_point, 0, img_width, img_height))
+                        
+                        left_text = pytesseract.image_to_string(left_img, lang='kor', config='--oem 3 --psm 6')
+                        right_text = pytesseract.image_to_string(right_img, lang='kor', config='--oem 3 --psm 6')
+                        
+                        left_text = extractor._postprocess_ocr_text(left_text)
+                        right_text = extractor._postprocess_ocr_text(right_text)
+                        
+                        page_lines = [f"\n{'='*80}", f"{page_num + 1}페이지", f"{'='*80}\n", left_text, "", right_text]
+                        all_pages.append('\n'.join(page_lines))
+                        col_info = "2단"
+                    else:
+                        page_text = pytesseract.image_to_string(image, lang='kor', config='--oem 3 --psm 6')
+                        page_text = extractor._postprocess_ocr_text(page_text)
+                        
+                        page_lines = [f"\n{'='*80}", f"{page_num + 1}페이지", f"{'='*80}\n", page_text]
+                        all_pages.append('\n'.join(page_lines))
+                        col_info = "1단"
+                    
+                    self.root.after(0, lambda p=page_num+1, t=total_pages, c=col_info: 
+                                   self.log(f"    페이지 {p}/{t} ({c}) 완료"))
+                    self.update_page_progress(page_num + 1, total_pages)
+                    
+                except Exception as e:
+                    self.root.after(0, lambda p=page_num+1, err=str(e): 
+                                   self.log(f"    ⚠ 페이지 {p} OCR 오류: {err}"))
                 
-                left_text = extractor._postprocess_ocr_text(left_text)
-                right_text = extractor._postprocess_ocr_text(right_text)
-                
-                page_lines = [f"\n{'='*80}", f"{page_num + 1}페이지", f"{'='*80}\n", left_text, "", right_text]
-                all_pages.append('\n'.join(page_lines))
-                col_info = "2단"
-            else:
-                page_text = pytesseract.image_to_string(image, lang='kor', config='--oem 3 --psm 6')
-                page_text = extractor._postprocess_ocr_text(page_text)
-                
-                page_lines = [f"\n{'='*80}", f"{page_num + 1}페이지", f"{'='*80}\n", page_text]
-                all_pages.append('\n'.join(page_lines))
-                col_info = "1단"
+                time.sleep(0.01)  # GUI 스레드에 제어권 양보
             
-            self.root.after(0, lambda p=page_num+1, t=total_pages, c=col_info: 
-                           self.log(f"    페이지 {p}/{t} ({c})"))
-            self.update_page_progress(page_num + 1, total_pages)
+            # 배치 이미지 메모리 해제
+            del images
+            time.sleep(0.02)  # 배치 사이 GUI 갱신 여유
         
         return all_pages
 
